@@ -1,0 +1,149 @@
+"""Detection transforms on (image HWC uint8 RGB, boxes (N, 4) pixel xyxy, classes (N,))."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+
+import numpy as np
+from PIL import Image
+
+from cvlytics.config import DataConfig
+
+Sample = tuple[np.ndarray, np.ndarray, np.ndarray]
+Transform = Callable[[np.ndarray, np.ndarray, np.ndarray], Sample]
+
+PAD_VALUE = 114
+
+
+def _resize(image: np.ndarray, width: int, height: int) -> np.ndarray:
+    if (image.shape[1], image.shape[0]) == (width, height):
+        return image
+    return np.asarray(Image.fromarray(image).resize((width, height), Image.Resampling.BILINEAR))
+
+
+def letterbox(image: np.ndarray, size: int) -> tuple[np.ndarray, float, tuple[int, int]]:
+    """Resize keeping aspect ratio and pad to ``size`` x ``size``.
+
+    Returns the padded image, the resize ratio and the (x, y) padding offset, so that
+    ``new_xy = old_xy * ratio + offset``.
+    """
+    h, w = image.shape[:2]
+    ratio = min(size / h, size / w)
+    new_w, new_h = max(1, round(w * ratio)), max(1, round(h * ratio))
+    dx, dy = (size - new_w) // 2, (size - new_h) // 2
+    out = np.full((size, size, 3), PAD_VALUE, dtype=np.uint8)
+    out[dy : dy + new_h, dx : dx + new_w] = _resize(image, new_w, new_h)
+    return out, ratio, (dx, dy)
+
+
+def _clip_and_filter(
+    boxes: np.ndarray, classes: np.ndarray, size: int, min_side: float = 2.0,
+    min_visible: float = 0.2,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Clip boxes to the canvas and drop the ones that are mostly outside or tiny."""
+    if len(boxes) == 0:
+        return boxes, classes
+    area_before = (boxes[:, 2] - boxes[:, 0]) * (boxes[:, 3] - boxes[:, 1])
+    clipped = boxes.clip(0, size)
+    w, h = clipped[:, 2] - clipped[:, 0], clipped[:, 3] - clipped[:, 1]
+    keep = (w >= min_side) & (h >= min_side) & (w * h >= min_visible * area_before)
+    return clipped[keep], classes[keep]
+
+
+class Letterbox:
+    def __init__(self, size: int) -> None:
+        self.size = size
+
+    def __call__(self, image: np.ndarray, boxes: np.ndarray, classes: np.ndarray) -> Sample:
+        image, ratio, (dx, dy) = letterbox(image, self.size)
+        boxes = boxes * ratio + np.array([dx, dy, dx, dy], dtype=np.float32)
+        boxes, classes = _clip_and_filter(boxes, classes, self.size, min_side=1.0, min_visible=0.0)
+        return image, boxes, classes
+
+
+class RandomScaleTranslate:
+    """Letterbox with a random extra scale and a random shift (an affine without rotation)."""
+
+    def __init__(
+        self, size: int, scale: tuple[float, float], translate: float, rng: np.random.Generator
+    ) -> None:
+        self.size, self.scale, self.translate, self.rng = size, scale, translate, rng
+
+    def __call__(self, image: np.ndarray, boxes: np.ndarray, classes: np.ndarray) -> Sample:
+        size = self.size
+        h, w = image.shape[:2]
+        ratio = min(size / h, size / w) * self.rng.uniform(*self.scale)
+        new_w, new_h = max(1, round(w * ratio)), max(1, round(h * ratio))
+        dx = round((size - new_w) / 2 + self.rng.uniform(-self.translate, self.translate) * size)
+        dy = round((size - new_h) / 2 + self.rng.uniform(-self.translate, self.translate) * size)
+
+        resized = _resize(image, new_w, new_h)
+        out = np.full((size, size, 3), PAD_VALUE, dtype=np.uint8)
+        src_x, src_y = max(0, -dx), max(0, -dy)
+        dst_x, dst_y = max(0, dx), max(0, dy)
+        copy_w, copy_h = min(new_w - src_x, size - dst_x), min(new_h - src_y, size - dst_y)
+        if copy_w > 0 and copy_h > 0:
+            out[dst_y : dst_y + copy_h, dst_x : dst_x + copy_w] = resized[
+                src_y : src_y + copy_h, src_x : src_x + copy_w
+            ]
+
+        boxes = boxes * ratio + np.array([dx, dy, dx, dy], dtype=np.float32)
+        boxes, classes = _clip_and_filter(boxes, classes, size)
+        return out, boxes, classes
+
+
+class RandomHFlip:
+    def __init__(self, p: float, rng: np.random.Generator) -> None:
+        self.p, self.rng = p, rng
+
+    def __call__(self, image: np.ndarray, boxes: np.ndarray, classes: np.ndarray) -> Sample:
+        if self.rng.random() >= self.p:
+            return image, boxes, classes
+        width = image.shape[1]
+        boxes = boxes.copy()
+        boxes[:, [0, 2]] = width - boxes[:, [2, 0]]
+        return image[:, ::-1], boxes, classes
+
+
+class HSVJitter:
+    """Random hue shift and saturation/value gains, each given as a maximum fraction."""
+
+    def __init__(self, h: float, s: float, v: float, rng: np.random.Generator) -> None:
+        self.h, self.s, self.v, self.rng = h, s, v, rng
+
+    def __call__(self, image: np.ndarray, boxes: np.ndarray, classes: np.ndarray) -> Sample:
+        hue_shift = self.rng.uniform(-self.h, self.h) * 255
+        sat_gain = 1 + self.rng.uniform(-self.s, self.s)
+        val_gain = 1 + self.rng.uniform(-self.v, self.v)
+        hsv = np.asarray(Image.fromarray(np.ascontiguousarray(image)).convert("HSV")).astype(
+            np.float32
+        )
+        hsv[..., 0] = (hsv[..., 0] + hue_shift) % 256
+        hsv[..., 1] = np.clip(hsv[..., 1] * sat_gain, 0, 255)
+        hsv[..., 2] = np.clip(hsv[..., 2] * val_gain, 0, 255)
+        image = np.asarray(Image.fromarray(hsv.astype(np.uint8), mode="HSV").convert("RGB"))
+        return image, boxes, classes
+
+
+class Compose:
+    def __init__(self, transforms: Sequence[Transform]) -> None:
+        self.transforms = list(transforms)
+
+    def __call__(self, image: np.ndarray, boxes: np.ndarray, classes: np.ndarray) -> Sample:
+        for transform in self.transforms:
+            image, boxes, classes = transform(image, boxes, classes)
+        return image, boxes, classes
+
+
+def build_transforms(cfg: DataConfig, augment: bool, seed: int | None = None) -> Compose:
+    """Training pipeline when ``augment`` is true, otherwise a plain letterbox."""
+    if not augment:
+        return Compose([Letterbox(cfg.img_size)])
+    rng = np.random.default_rng(seed)
+    return Compose(
+        [
+            RandomScaleTranslate(cfg.img_size, cfg.scale, cfg.translate, rng),
+            RandomHFlip(cfg.hflip, rng),
+            HSVJitter(*cfg.hsv, rng),
+        ]
+    )

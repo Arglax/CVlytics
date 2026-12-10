@@ -1,0 +1,197 @@
+<div align="center">
+
+<img src="assets/logo.svg" width="104" alt="CVlytics logo">
+
+<h1>CVlytics</h1>
+
+<p>
+  <strong>MIT-licensed object detection in PyTorch</strong><br>
+  ONNX Runtime and OpenVINO export for CPU and Intel iGPU inference
+</p>
+
+<p>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green?style=plastic" alt="License: MIT"></a>
+  <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.10%2B-3776AB?style=plastic&logo=python&logoColor=white" alt="Python 3.10+"></a>
+  <a href="https://pytorch.org/"><img src="https://img.shields.io/badge/PyTorch-2.2%2B-EE4C2C?style=plastic&logo=pytorch&logoColor=white" alt="PyTorch 2.2+"></a>
+  <a href="https://onnxruntime.ai/"><img src="https://img.shields.io/badge/ONNX_Runtime-supported-005CED?style=plastic&logo=onnx&logoColor=white" alt="ONNX Runtime"></a>
+  <a href="https://docs.openvino.ai/"><img src="https://img.shields.io/badge/OpenVINO-supported-0071C5?style=plastic&logo=intel&logoColor=white" alt="OpenVINO"></a>
+</p>
+
+<p>
+  <a href="#roadmap"><img src="https://img.shields.io/badge/status-under_development-orange?style=plastic" alt="Status: under development"></a>
+  <a href="https://github.com/Arglax/CVlytics/stargazers"><img src="https://img.shields.io/github/stars/Arglax/CVlytics?style=plastic" alt="GitHub stars"></a>
+  <a href="https://github.com/Arglax/CVlytics/commits/main"><img src="https://img.shields.io/github/last-commit/Arglax/CVlytics?style=plastic" alt="Last commit"></a>
+</p>
+
+<p>
+  <a href="#installation">Installation</a> &nbsp;|&nbsp;
+  <a href="#python-api">Python API</a> &nbsp;|&nbsp;
+  <a href="#cli">CLI</a> &nbsp;|&nbsp;
+  <a href="#dataset-format">Dataset format</a> &nbsp;|&nbsp;
+  <a href="#exported-models">Export</a> &nbsp;|&nbsp;
+  <a href="#roadmap">Roadmap</a>
+</p>
+
+</div>
+
+---
+
+> [!NOTE]
+> **Under development.** The API may change between versions, and no pretrained weights or benchmark results are published yet.
+
+CVlytics has no AGPL dependencies (everything it installs is MIT, BSD or Apache-2.0) and collects no telemetry. Configuration is passed as typed objects, so there is no global state and no implicit YAML merging. The `datasets`, `models`, `engine` and `export` packages do not depend on the top-level API and can be used separately.
+
+## Installation
+
+Requires Python 3.10 or newer.
+
+```bash
+git clone https://github.com/Arglax/CVlytics.git
+cd CVlytics
+pip install -e .
+```
+
+Optional extras:
+
+```bash
+pip install -e ".[export]"   # onnx, onnxruntime, openvino
+pip install -e ".[dev]"      # pytest, ruff
+```
+
+For a CPU-only install, get the CPU build of PyTorch first:
+
+```bash
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+```
+
+## Python API
+
+```python
+from cvlytics import DataConfig, ExportConfig, Model, TrainConfig
+
+data = DataConfig.from_file("data.yaml")
+model = Model.from_preset("nano", names=data.names)  # nano, small, medium, large
+
+model.train(data, TrainConfig(epochs=50, out_dir="runs/exp1"))
+metrics = model.val(data)                            # {"map50_95": ..., "map50": ...}
+
+for det in model.predict("image.jpg"):
+    print(det.boxes, det.scores, det.class_names())  # xyxy, original image pixels
+
+model.export(ExportConfig(format="onnx"), "runs/exp1/model.onnx")
+model.export(ExportConfig(format="openvino"), "runs/exp1/model.onnx")
+
+model = Model.load("runs/exp1/best.pt")
+```
+
+`Model.train` writes `last.pt`, `best.pt` and `results.csv` to `TrainConfig.out_dir`. Mixed precision is used on CUDA and disabled on CPU.
+
+## CLI
+
+```bash
+cvlytics check   --data data.yaml
+cvlytics train   --data data.yaml --model nano --epochs 50 --out runs/exp1
+cvlytics val     --data data.yaml --weights runs/exp1/best.pt
+cvlytics predict --weights runs/exp1/best.pt --source image.jpg
+cvlytics export  --weights runs/exp1/best.pt --format openvino --img-size 640
+```
+
+`cvlytics <command> --help` lists the options of each command.
+
+## Dataset format
+
+The loader reads the YOLO layout: one text file per image, one `class cx cy w h` row per object, coordinates normalized to [0, 1].
+
+```
+dataset/
+  images/train/0001.jpg
+  images/val/0002.jpg
+  labels/train/0001.txt
+  labels/val/0002.txt
+```
+
+```yaml
+# data.yaml
+path: dataset
+train: images/train
+val: images/val
+names:
+  0: person
+  1: car
+```
+
+`DataConfig.from_file` accepts this YAML or the equivalent JSON. COCO JSON annotations are read with `DataConfig(format="coco", train_annotations=..., val_annotations=...)`.
+
+`cvlytics check` (or `cvlytics.datasets.check_dataset`) reports the following and exits non-zero if any error is found:
+
+| Severity | Checks |
+|:---:|:---|
+| error | unreadable image, malformed row, class ID out of range, coordinates outside [0, 1], zero-area box |
+| warning | box extending past the image edge, duplicate rows, image without a label file, label file without an image |
+
+## Exported models
+
+| | Name | Shape | Contents |
+|:---|:---|:---|:---|
+| input | `images` | `(batch, 3, size, size)` | RGB, float32, [0, 1], letterboxed |
+| output | `predictions` | `(batch, anchors, 4 + num_classes)` | xyxy boxes in input pixels, then class probabilities |
+
+NMS is not part of the graph. ONNX export checks the output against PyTorch with ONNX Runtime unless `ExportConfig(verify=False)` is set.
+
+```python
+import torch
+from cvlytics.export import OpenVINORunner
+from cvlytics.models import postprocess
+
+runner = OpenVINORunner("runs/exp1/model.xml", device="GPU")  # "CPU", "GPU" or "AUTO"
+detections = postprocess(torch.from_numpy(runner(batch)))
+```
+
+`OnnxRunner` has the same interface.
+
+## Package layout
+
+| Package | Contents |
+|:---|:---|
+| `cvlytics.config` | `DataConfig`, `ModelConfig`, `TrainConfig`, `LossConfig`, `PredictConfig`, `ExportConfig` |
+| `cvlytics.datasets` | YOLO and COCO loaders, augmentations (scale, translate, flip, HSV), dataset check |
+| `cvlytics.models` | Backbone, neck, head, loss, NMS |
+| `cvlytics.engine` | Trainer, validator, COCO mAP evaluator, checkpoints |
+| `cvlytics.export` | ONNX and OpenVINO export, runtime runners |
+
+## Reference model
+
+An anchor-free single-stage detector:
+
+- CSP backbone with outputs at strides 8, 16 and 32
+- PAN neck
+- Decoupled head predicting class logits and left, top, right, bottom distances per grid cell
+- Task-aligned label assignment (TOOD), CIoU box loss, BCE classification loss
+
+| Preset | Width | Depth |
+|:---|:---:|:---:|
+| `nano` | 0.25 | 0.34 |
+| `small` | 0.50 | 0.34 |
+| `medium` | 0.75 | 0.67 |
+| `large` | 1.00 | 1.00 |
+
+## Tests
+
+```bash
+pytest
+```
+
+The suite runs on CPU. It generates a synthetic dataset at 128x128 and covers the data pipeline, model, loss, a training and validation step, the Python API, the CLI, and ONNX and OpenVINO export.
+
+## Roadmap
+
+- COCO benchmarks on Google Colab T4 and A100 GPUs
+- Pretrained weights
+- RT-DETR style detector behind the same `Model` API
+- INT8 post-training quantization for OpenVINO
+- Mosaic and mixup augmentation
+- Multi-GPU training
+
+## License
+
+MIT. See [LICENSE](LICENSE).

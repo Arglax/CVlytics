@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="CVlytics logo">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0F172A"/>
+      <stop offset="1" stop-color="#1E293B"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="url(#tile)"/>
+  <g fill="none" stroke="#38BDF8" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M26 46V34a8 8 0 0 1 8-8h12"/>
+    <path d="M82 26h12a8 8 0 0 1 8 8v12"/>
+    <path d="M102 82v12a8 8 0 0 1-8 8H82"/>
+    <path d="M46 102H34a8 8 0 0 1-8-8V82"/>
+  </g>
+  <rect x="44" y="40" width="24" height="11" rx="3" fill="#F59E0B"/>
+  <rect x="44" y="50" width="42" height="36" rx="4" fill="#F59E0B" fill-opacity="0.14" stroke="#F59E0B" stroke-width="4"/>
+  <circle cx="65" cy="68" r="4" fill="#F8FAFC"/>
+</svg>

@@ -1,0 +1,58 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "cvlytics"
+version = "0.1.0"
+description = "MIT-licensed, zero-telemetry PyTorch object detection framework with ONNX and OpenVINO export."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [{ name = "Arglax" }]
+maintainers = [{ name = "Arglax" }]
+keywords = ["object detection", "pytorch", "onnx", "openvino", "computer vision"]
+classifiers = [
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: Developers",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+    "torch>=2.2",
+    "torchvision>=0.17",
+    "numpy>=1.24",
+    "pillow>=10.0",
+    "pydantic>=2.5",
+    "pycocotools>=2.0.7",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+export = ["onnx>=1.15", "onnxruntime>=1.17", "openvino>=2024.0"]
+dev = ["pytest>=8.0", "ruff>=0.4"]
+
+[project.urls]
+Homepage = "https://github.com/Arglax/CVlytics"
+Repository = "https://github.com/Arglax/CVlytics"
+Issues = "https://github.com/Arglax/CVlytics/issues"
+
+[project.scripts]
+cvlytics = "cvlytics.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/cvlytics"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["B905"]
