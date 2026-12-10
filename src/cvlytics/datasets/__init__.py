@@ -38,6 +38,8 @@ def build_loader(cfg: DataConfig, split: Split, seed: int | None = None) -> Data
         num_workers=cfg.workers,
         collate_fn=collate_fn,
         persistent_workers=cfg.workers > 0,
+        # Forked workers inherit the other loader's live iterator and fail tearing it down.
+        multiprocessing_context="spawn" if cfg.workers > 0 else None,
     )
 
 
