@@ -160,9 +160,12 @@ class Trainer:
         self.scaler.scale(loss).backward()
         self.scaler.unscale_(self.optimizer)
         nn.utils.clip_grad_norm_(self.model.parameters(), self.cfg.grad_clip)
+        scale = self.scaler.get_scale()
         self.scaler.step(self.optimizer)
         self.scaler.update()
-        self.scheduler.step()
+        # GradScaler skips the optimizer step, and lowers its scale, on non-finite gradients.
+        if self.scaler.get_scale() >= scale:
+            self.scheduler.step()
         if self.ema:
             self.ema.update(self.model)
         self.global_step += 1
