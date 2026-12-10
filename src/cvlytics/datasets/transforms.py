@@ -115,13 +115,16 @@ class HSVJitter:
         hue_shift = self.rng.uniform(-self.h, self.h) * 255
         sat_gain = 1 + self.rng.uniform(-self.s, self.s)
         val_gain = 1 + self.rng.uniform(-self.v, self.v)
-        hsv = np.asarray(Image.fromarray(np.ascontiguousarray(image)).convert("HSV")).astype(
-            np.float32
+        levels = np.arange(256, dtype=np.float32)
+        tables = (
+            (levels + hue_shift) % 256,
+            np.clip(levels * sat_gain, 0, 255),
+            np.clip(levels * val_gain, 0, 255),
         )
-        hsv[..., 0] = (hsv[..., 0] + hue_shift) % 256
-        hsv[..., 1] = np.clip(hsv[..., 1] * sat_gain, 0, 255)
-        hsv[..., 2] = np.clip(hsv[..., 2] * val_gain, 0, 255)
-        image = np.asarray(Image.fromarray(hsv.astype(np.uint8), mode="HSV").convert("RGB"))
+        # Per-channel lookup tables keep the whole jitter in 8-bit C code.
+        bands = Image.fromarray(np.ascontiguousarray(image)).convert("HSV").split()
+        bands = [band.point(table.astype(np.uint8).tolist()) for band, table in zip(bands, tables)]
+        image = np.asarray(Image.merge("HSV", bands).convert("RGB"))
         return image, boxes, classes
 
 

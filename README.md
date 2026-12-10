@@ -100,6 +100,8 @@ model.train(data, TrainConfig(epochs=50, out_dir="runs/exp1", resume="runs/exp1/
 
 [`notebooks/train_colab.ipynb`](notebooks/train_colab.ipynb) installs CVlytics from GitHub on a GPU runtime, runs a convergence check on synthetic data, trains on a COCO val2017 subset, and exports the result. [Open it in Colab](https://colab.research.google.com/github/Arglax/CVlytics/blob/main/notebooks/train_colab.ipynb).
 
+[`notebooks/train_voc.ipynb`](notebooks/train_voc.ipynb) trains on Pascal VOC 2007+2012 trainval and evaluates on the VOC 2007 test set. [Open it in Colab](https://colab.research.google.com/github/Arglax/CVlytics/blob/main/notebooks/train_voc.ipynb).
+
 ## CLI
 
 ```bash
