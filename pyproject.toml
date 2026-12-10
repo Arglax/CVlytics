@@ -47,7 +47,8 @@ packages = ["src/cvlytics"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q"
+addopts = "-q -m 'not slow'"
+markers = ["slow: multi-minute training runs, selected with -m slow"]
 
 [tool.ruff]
 line-length = 100

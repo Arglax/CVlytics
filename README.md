@@ -18,6 +18,8 @@
 </p>
 
 <p>
+  <a href="https://github.com/Arglax/CVlytics/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Arglax/CVlytics/ci.yml?branch=main&style=plastic&label=tests" alt="Tests"></a>
+  <a href="https://colab.research.google.com/github/Arglax/CVlytics/blob/main/notebooks/train_colab.ipynb"><img src="https://img.shields.io/badge/Colab-open_notebook-F9AB00?style=plastic&logo=googlecolab&logoColor=white" alt="Open in Colab"></a>
   <a href="#roadmap"><img src="https://img.shields.io/badge/status-under_development-orange?style=plastic" alt="Status: under development"></a>
   <a href="https://github.com/Arglax/CVlytics/stargazers"><img src="https://img.shields.io/github/stars/Arglax/CVlytics?style=plastic" alt="GitHub stars"></a>
   <a href="https://github.com/Arglax/CVlytics/commits/main"><img src="https://img.shields.io/github/last-commit/Arglax/CVlytics?style=plastic" alt="Last commit"></a>
@@ -27,6 +29,7 @@
   <a href="#installation">Installation</a> &nbsp;|&nbsp;
   <a href="#python-api">Python API</a> &nbsp;|&nbsp;
   <a href="#cli">CLI</a> &nbsp;|&nbsp;
+  <a href="#training-on-google-colab">Colab</a> &nbsp;|&nbsp;
   <a href="#dataset-format">Dataset format</a> &nbsp;|&nbsp;
   <a href="#exported-models">Export</a> &nbsp;|&nbsp;
   <a href="#roadmap">Roadmap</a>
@@ -86,11 +89,23 @@ model = Model.load("runs/exp1/best.pt")
 
 `Model.train` writes `last.pt`, `best.pt` and `results.csv` to `TrainConfig.out_dir`. Mixed precision is used on CUDA and disabled on CPU.
 
+An interrupted run continues from its `last.pt`, which stores the optimizer, scheduler and EMA state:
+
+```python
+model = Model.load("runs/exp1/last.pt")
+model.train(data, TrainConfig(epochs=50, out_dir="runs/exp1", resume="runs/exp1/last.pt"))
+```
+
+## Training on Google Colab
+
+[`notebooks/train_colab.ipynb`](notebooks/train_colab.ipynb) installs CVlytics from GitHub on a GPU runtime, runs a convergence check on synthetic data, trains on a COCO val2017 subset, and exports the result. [Open it in Colab](https://colab.research.google.com/github/Arglax/CVlytics/blob/main/notebooks/train_colab.ipynb).
+
 ## CLI
 
 ```bash
 cvlytics check   --data data.yaml
 cvlytics train   --data data.yaml --model nano --epochs 50 --out runs/exp1
+cvlytics train   --data data.yaml --epochs 50 --out runs/exp1 --resume runs/exp1/last.pt
 cvlytics val     --data data.yaml --weights runs/exp1/best.pt
 cvlytics predict --weights runs/exp1/best.pt --source image.jpg
 cvlytics export  --weights runs/exp1/best.pt --format openvino --img-size 640
@@ -181,7 +196,13 @@ An anchor-free single-stage detector:
 pytest
 ```
 
-The suite runs on CPU. It generates a synthetic dataset at 128x128 and covers the data pipeline, model, loss, a training and validation step, the Python API, the CLI, and ONNX and OpenVINO export.
+The suite runs on CPU. It generates a synthetic dataset at 128x128 and covers the data pipeline, model, loss, a training and validation step, resuming, the Python API, the CLI, and ONNX and OpenVINO export.
+
+```bash
+pytest -m slow
+```
+
+The slow test trains `nano` on the synthetic dataset for 40 epochs and requires mAP50 above 0.6 on held-out images. It takes a few minutes on CPU.
 
 ## Roadmap
 
