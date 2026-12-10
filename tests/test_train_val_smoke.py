@@ -95,3 +95,48 @@ def test_lr_schedule_warms_up_then_decays():
     assert factors[0] == pytest.approx(0.1) and factors[9] == pytest.approx(1.0)
     assert all(a >= b for a, b in zip(factors[10:], factors[11:]))
     assert factors[-1] == pytest.approx(0.01, abs=1e-3)
+
+
+def test_resume_continues_an_interrupted_run(data_cfg, tmp_path):
+    class Interrupted(Exception):
+        pass
+
+    cfg = TrainConfig(epochs=2, device="cpu", warmup_steps=2, out_dir=tmp_path)
+    model = Model.from_preset("nano", data_cfg.names)
+    trainer = Trainer(model.detector, build_loader(data_cfg, "train", seed=0),
+                      build_loader(data_cfg, "val"), cfg, names=data_cfg.names)
+    run_epoch = trainer.train_one_epoch
+
+    def stop_before_second_epoch(epoch):
+        if epoch == 1:
+            raise Interrupted
+        return run_epoch(epoch)
+
+    trainer.train_one_epoch = stop_before_second_epoch
+    with pytest.raises(Interrupted):
+        trainer.fit()
+    steps_per_epoch = len(trainer.train_loader)
+    lr_at_interrupt = trainer.optimizer.param_groups[0]["lr"]
+
+    last = tmp_path / "last.pt"
+    resumed = Trainer(Model.load(last).detector, build_loader(data_cfg, "train", seed=0),
+                      build_loader(data_cfg, "val"), cfg.model_copy(update={"resume": last}),
+                      names=data_cfg.names)
+    assert resumed.start_epoch == 1 and resumed.global_step == steps_per_epoch
+    assert resumed.optimizer.param_groups[0]["lr"] == pytest.approx(lr_at_interrupt)
+    assert resumed.ema.updates == steps_per_epoch
+    for a, b in zip(resumed.model.state_dict().values(), trainer.model.state_dict().values()):
+        assert torch.equal(a, b)
+
+    history = resumed.fit()
+    assert [row["epoch"] for row in history] == [2]
+    assert resumed.global_step == 2 * steps_per_epoch
+    rows = (tmp_path / "results.csv").read_text().splitlines()
+    assert len(rows) == 3 and rows[1].startswith("1,") and rows[2].startswith("2,")
+
+    with pytest.raises(ValueError):
+        Trainer(Model.load(last).detector, build_loader(data_cfg, "train"), None,
+                cfg.model_copy(update={"resume": last}), names=data_cfg.names)
+    with pytest.raises(ValueError):
+        Trainer(Model.load(tmp_path / "best.pt").detector, build_loader(data_cfg, "train"), None,
+                cfg.model_copy(update={"resume": tmp_path / "best.pt"}), names=data_cfg.names)

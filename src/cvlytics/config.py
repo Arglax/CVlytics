@@ -126,6 +126,7 @@ class TrainConfig(_Config):
     val_interval: int = Field(1, gt=0)
     log_interval: int = Field(20, gt=0)
     out_dir: Path = Path("runs/train")
+    resume: Path | None = None  # a last.pt written by a previous run of the same config
 
 
 class ExportConfig(_Config):

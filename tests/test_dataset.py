@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import json
+
 import numpy as np
 import torch
+from PIL import Image
 
-from cvlytics.datasets import build_dataset, build_loader
+from cvlytics.datasets import build_dataset, build_loader, load_coco_records
 from cvlytics.datasets.transforms import Letterbox, RandomHFlip, RandomScaleTranslate, letterbox
 
 
@@ -66,3 +69,37 @@ def test_scale_translate_drops_boxes_pushed_outside():
     assert out_image.shape == (64, 64, 3)
     assert out_classes.tolist() == [0]
     np.testing.assert_allclose(out_boxes, [[24, 24, 40, 40]])
+
+
+def test_coco_loader_matches_yolo_loader(data_cfg, tmp_path):
+    category_ids = [1, 5, 9]
+    images, annotations = [], []
+    for image_id, record in enumerate(build_dataset(data_cfg, "val").records, start=10):
+        with Image.open(record.image_path) as handle:
+            width, height = handle.size
+        images.append({"id": image_id, "file_name": record.image_path.name,
+                       "width": width, "height": height})
+        for cls, (x1, y1, x2, y2) in zip(record.classes.tolist(), record.boxes.tolist()):
+            annotations.append({
+                "id": len(annotations) + 1, "image_id": image_id, "iscrowd": 0,
+                "category_id": category_ids[cls],
+                "bbox": [x1 * width, y1 * height, (x2 - x1) * width, (y2 - y1) * height],
+            })
+    annotations.append({"id": 999, "image_id": 10, "iscrowd": 1, "category_id": 1,
+                        "bbox": [0, 0, 10, 10]})
+    categories = [{"id": cid, "name": name} for cid, name in zip(category_ids, data_cfg.names)]
+    annotation_file = tmp_path / "val.json"
+    annotation_file.write_text(json.dumps(
+        {"images": images, "annotations": annotations, "categories": categories}
+    ))
+
+    records, names = load_coco_records(annotation_file, data_cfg.root / "images" / "val")
+    assert names == data_cfg.names
+
+    coco_cfg = data_cfg.model_copy(
+        update={"format": "coco", "val_annotations": str(annotation_file)}
+    )
+    for yolo, coco in zip(build_dataset(data_cfg, "val"), build_dataset(coco_cfg, "val")):
+        assert torch.equal(yolo["image"], coco["image"])
+        assert torch.equal(yolo["labels"], coco["labels"])
+        torch.testing.assert_close(yolo["boxes"], coco["boxes"], atol=1e-3, rtol=0)

@@ -35,8 +35,10 @@ def _cmd_train(args: argparse.Namespace) -> int:
     from cvlytics.api import Model
 
     data = _data_config(args)
-    model = Model.load(args.weights) if args.weights else Model.from_preset(args.model, data.names)
+    weights = args.resume or args.weights
+    model = Model.load(weights) if weights else Model.from_preset(args.model, data.names)
     cfg = TrainConfig(
+        resume=args.resume,
         epochs=args.epochs, device=args.device, lr=args.lr, optimizer=args.optimizer,
         amp=not args.no_amp, seed=args.seed, out_dir=args.out,
     )
@@ -105,6 +107,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_data(p)
     p.add_argument("--model", default="nano", choices=sorted(MODEL_PRESETS))
     p.add_argument("--weights", default=None, help="start from a checkpoint instead of a preset")
+    p.add_argument("--resume", default=None, help="continue a run from its last.pt")
     p.add_argument("--epochs", type=int, default=100)
     p.add_argument("--lr", type=float, default=0.01)
     p.add_argument("--optimizer", default="sgd", choices=["sgd", "adamw"])

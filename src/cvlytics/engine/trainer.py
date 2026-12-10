@@ -11,12 +11,17 @@ from torch import nn
 from torch.utils.data import DataLoader
 
 from cvlytics.config import LossConfig, PredictConfig, TrainConfig
-from cvlytics.engine.checkpoint import save_checkpoint
+from cvlytics.engine.checkpoint import read_checkpoint, save_checkpoint
 from cvlytics.engine.logging import CSVLogger, get_logger
 from cvlytics.engine.validator import validate
 from cvlytics.models.detector import Detector
 from cvlytics.models.loss import DetectionLoss
 from cvlytics.utils.seed import resolve_device
+
+RESULT_FIELDS = (
+    "epoch", "train_loss", "train_box_loss", "train_cls_loss",
+    "val_loss", "val_box_loss", "val_cls_loss", "map50_95", "map50", "lr", "seconds",
+)
 
 
 class ModelEMA:
@@ -93,15 +98,51 @@ class Trainer:
         self.ema = ModelEMA(self.model, cfg.ema_decay) if cfg.ema else None
 
         self.logger = get_logger()
-        self.csv = CSVLogger(cfg.out_dir / "results.csv")
+        self.csv = CSVLogger(
+            cfg.out_dir / "results.csv", RESULT_FIELDS, append=cfg.resume is not None
+        )
         self.global_step = 0
+        self.start_epoch = 0
         self.best_map = -1.0
         self.history: list[dict[str, float]] = []
+        if cfg.resume is not None:
+            self.load_state(read_checkpoint(cfg.resume))
 
     @property
     def eval_model(self) -> Detector:
         """The weights used for validation and checkpoints: EMA if enabled."""
         return self.ema.model if self.ema else self.model
+
+    def state(self, epoch: int) -> dict[str, Any]:
+        """Everything needed to continue training after ``epoch`` completed epochs."""
+        return {
+            "epoch": epoch,
+            "global_step": self.global_step,
+            "best_map": self.best_map,
+            "model": {k: v.detach().cpu() for k, v in self.model.state_dict().items()},
+            "optimizer": self.optimizer.state_dict(),
+            "scheduler": self.scheduler.state_dict(),
+            "scaler": self.scaler.state_dict(),
+            "ema_updates": self.ema.updates if self.ema else 0,
+        }
+
+    def load_state(self, checkpoint: dict[str, Any]) -> None:
+        """Restore a run from a ``last.pt`` checkpoint dict."""
+        state = checkpoint.get("trainer")
+        if state is None:
+            raise ValueError("checkpoint has no trainer state; resume needs a last.pt file")
+        if state["epoch"] >= self.cfg.epochs:
+            raise ValueError(f"run already finished {state['epoch']} of {self.cfg.epochs} epochs")
+        self.model.load_state_dict(state["model"])
+        self.optimizer.load_state_dict(state["optimizer"])
+        self.scheduler.load_state_dict(state["scheduler"])
+        self.scaler.load_state_dict(state["scaler"])
+        if self.ema:
+            self.ema.model.load_state_dict(checkpoint["state_dict"])
+            self.ema.updates = state["ema_updates"]
+        self.start_epoch = state["epoch"]
+        self.global_step = state["global_step"]
+        self.best_map = state["best_map"]
 
     def train_step(self, batch: dict[str, Any]) -> dict[str, float]:
         """One optimizer update. Returns the loss components as floats."""
@@ -150,12 +191,12 @@ class Trainer:
         )
 
     def fit(self) -> list[dict[str, float]]:
-        """Train for ``cfg.epochs`` epochs. Writes results.csv, last.pt and best.pt."""
+        """Train up to ``cfg.epochs`` epochs. Writes results.csv, last.pt and best.pt."""
         self.logger.info(
             f"training on {self.device} (amp={'on' if self.amp else 'off'}), "
             f"{self.model.num_parameters() / 1e6:.2f}M parameters, {self.total_steps} steps"
         )
-        for epoch in range(self.cfg.epochs):
+        for epoch in range(self.start_epoch, self.cfg.epochs):
             started = time.perf_counter()
             row: dict[str, float] = {"epoch": epoch + 1}
             row.update(self.train_one_epoch(epoch))
@@ -167,13 +208,17 @@ class Trainer:
                         f"epoch {epoch + 1} val: mAP50-95 {metrics['map50_95']:.4f} "
                         f"mAP50 {metrics['map50']:.4f} loss {metrics['val_loss']:.4f}"
                     )
+            row["lr"] = self.optimizer.param_groups[0]["lr"]
             row["seconds"] = round(time.perf_counter() - started, 2)
             self.history.append(row)
             self.csv.log(row)
 
             extra = {"epoch": epoch + 1, "metrics": row}
-            save_checkpoint(self.cfg.out_dir / "last.pt", self.eval_model, self.names, **extra)
             if row.get("map50_95", 0.0) > self.best_map:
                 self.best_map = row.get("map50_95", 0.0)
                 save_checkpoint(self.cfg.out_dir / "best.pt", self.eval_model, self.names, **extra)
+            save_checkpoint(
+                self.cfg.out_dir / "last.pt", self.eval_model, self.names,
+                trainer=self.state(epoch + 1), **extra,
+            )
         return self.history

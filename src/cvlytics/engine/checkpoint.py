@@ -30,11 +30,16 @@ def save_checkpoint(
     return path
 
 
-def load_checkpoint(path: str | Path) -> tuple[Detector, list[str], dict[str, Any]]:
-    """Return the rebuilt model (on CPU, eval mode), class names and the raw checkpoint dict."""
+def read_checkpoint(path: str | Path) -> dict[str, Any]:
     checkpoint = torch.load(Path(path), map_location="cpu", weights_only=True)
     if checkpoint.get("format") != CHECKPOINT_FORMAT:
         raise ValueError(f"{path} is not a CVlytics checkpoint")
+    return checkpoint
+
+
+def load_checkpoint(path: str | Path) -> tuple[Detector, list[str], dict[str, Any]]:
+    """Return the rebuilt model (on CPU, eval mode), class names and the raw checkpoint dict."""
+    checkpoint = read_checkpoint(path)
     model = Detector(ModelConfig.model_validate(checkpoint["model_cfg"]))
     model.load_state_dict(checkpoint["state_dict"])
     return model.eval(), checkpoint["names"], checkpoint

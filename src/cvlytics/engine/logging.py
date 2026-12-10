@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import logging
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 LOGGER_NAME = "cvlytics"
@@ -22,19 +23,16 @@ def get_logger() -> logging.Logger:
 
 
 class CSVLogger:
-    """Append one row per call. The header comes from the keys of the first row."""
+    """Write one row per call with a fixed set of columns. Missing values are left empty."""
 
-    def __init__(self, path: str | Path) -> None:
+    def __init__(self, path: str | Path, fields: Sequence[str], append: bool = False) -> None:
         self.path = Path(path)
+        self.fields = list(fields)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.fields: list[str] | None = None
+        if not (append and self.path.is_file()):
+            with self.path.open("w", newline="", encoding="utf-8") as handle:
+                csv.writer(handle).writerow(self.fields)
 
     def log(self, row: dict[str, float | int]) -> None:
-        first = self.fields is None
-        if first:
-            self.fields = list(row)
-        with self.path.open("w" if first else "a", newline="", encoding="utf-8") as handle:
-            writer = csv.DictWriter(handle, fieldnames=self.fields, extrasaction="ignore")
-            if first:
-                writer.writeheader()
-            writer.writerow(row)
+        with self.path.open("a", newline="", encoding="utf-8") as handle:
+            csv.DictWriter(handle, fieldnames=self.fields, extrasaction="ignore").writerow(row)
