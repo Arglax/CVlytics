@@ -20,14 +20,21 @@ def postprocess(
 ) -> list[dict[str, torch.Tensor]]:
     """Confidence filter + class-aware NMS on (B, N, 4 + C) predictions.
 
+    ``batched_nms`` only suppresses boxes that share a label, so a large box of one class
+    never removes a smaller box of another class nested inside it.
+
     Returns one dict per image with ``boxes`` (K, 4), ``scores`` (K,) and ``labels`` (K,).
     """
     cfg = cfg or PredictConfig()
     results = []
     for prediction in predictions.float():
-        scores, labels = prediction[:, 4:].max(dim=-1)
-        keep = scores > cfg.conf_threshold
-        boxes, scores, labels = prediction[keep, :4], scores[keep], labels[keep]
+        if cfg.multi_label:
+            index, labels = (prediction[:, 4:] > cfg.conf_threshold).nonzero(as_tuple=True)
+            boxes, scores = prediction[index, :4], prediction[index, 4 + labels]
+        else:
+            scores, labels = prediction[:, 4:].max(dim=-1)
+            keep = scores > cfg.conf_threshold
+            boxes, scores, labels = prediction[keep, :4], scores[keep], labels[keep]
         if scores.numel() > cfg.pre_nms_topk:
             scores, order = scores.topk(cfg.pre_nms_topk)
             boxes, labels = boxes[order], labels[order]

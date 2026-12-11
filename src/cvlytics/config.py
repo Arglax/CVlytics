@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
 STRIDES: tuple[int, int, int] = (8, 16, 32)
 MAX_STRIDE = max(STRIDES)
@@ -43,6 +43,10 @@ class DataConfig(_Config):
     hsv: tuple[float, float, float] = (0.015, 0.7, 0.4)
     scale: tuple[float, float] = (0.5, 1.5)
     translate: float = Field(0.1, ge=0, le=0.5)
+    # Probability of building a training sample as a 2x2 mosaic of four images.
+    mosaic: float = Field(1.0, ge=0, le=1)
+    # Probability of blending a training sample with a second one (MixUp).
+    mixup: float = Field(0.0, ge=0, le=1)
 
     _img_size = field_validator("img_size")(_check_img_size)
 
@@ -92,8 +96,11 @@ MODEL_PRESETS: dict[str, tuple[float, float]] = {
 
 
 class LossConfig(_Config):
-    box_weight: float = 2.0
-    cls_weight: float = 1.0
+    # Defaults match TrainConfig.box_loss_weight / cls_loss_weight. CIoU loss sits near 0.15
+    # late in training while BCE sits near 1.5, so the box term needs a large weight to
+    # carry a fair share of the gradient.
+    box_weight: float = Field(7.5, ge=0)
+    cls_weight: float = Field(0.5, ge=0)
     topk: int = Field(10, gt=0)
     alpha: float = 0.5  # exponent of the class score in the alignment metric
     beta: float = 6.0  # exponent of the IoU in the alignment metric
@@ -104,6 +111,9 @@ class PredictConfig(_Config):
     iou_threshold: float = Field(0.6, ge=0, le=1)
     max_detections: int = Field(300, gt=0)
     pre_nms_topk: int = Field(1000, gt=0)
+    # Keep every (anchor, class) pair above the threshold instead of only the top class, so
+    # an anchor inside a nested object can report both classes.
+    multi_label: bool = False
 
 
 class TrainConfig(_Config):
@@ -120,8 +130,21 @@ class TrainConfig(_Config):
     warmup_steps: int = Field(500, ge=0)
     grad_clip: float = Field(10.0, gt=0)
 
-    ema: bool = True
+    # Validation, best.pt and last.pt use the EMA weights. ``ema`` is accepted as an alias.
+    use_ema: bool = Field(True, validation_alias=AliasChoices("use_ema", "ema"))
     ema_decay: float = Field(0.9999, gt=0, lt=1)
+
+    # Loss weights, used when no explicit LossConfig is passed to the trainer.
+    box_loss_weight: float = Field(7.5, ge=0)
+    cls_loss_weight: float = Field(0.5, ge=0)
+
+    # Mosaic and MixUp are switched off for this many final epochs.
+    close_mosaic_epochs: int = Field(10, ge=0)
+
+    @property
+    def ema(self) -> bool:
+        """Backward-compatible name for ``use_ema``."""
+        return self.use_ema
 
     val_interval: int = Field(1, gt=0)
     log_interval: int = Field(20, gt=0)

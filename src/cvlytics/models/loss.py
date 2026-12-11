@@ -55,9 +55,21 @@ def task_aligned_assign(
     top_index = metric.topk(min(topk, num_points), dim=1).indices
     candidate = torch.zeros_like(inside).scatter_(1, top_index, True) & inside
 
-    # An anchor claimed by several ground truths goes to the one it overlaps most.
-    gt_index = iou.masked_fill(~candidate, -1.0).argmax(dim=0)
+    # An anchor claimed by several ground truths goes to the one it overlaps most. Exact ties
+    # (common early on, when predicted boxes overlap nothing) go to the smaller ground truth,
+    # because the larger one still owns the anchors outside the smaller box.
+    area = (gt_boxes[:, 2] - gt_boxes[:, 0]) * (gt_boxes[:, 3] - gt_boxes[:, 1])
+    claim = iou.masked_fill(~candidate, -1.0)
+    tied = candidate & (claim == claim.amax(dim=0, keepdim=True))
+    gt_index = area[:, None].expand_as(iou).masked_fill(~tied, float("inf")).argmin(dim=0)
     positive = candidate.any(dim=0)
+
+    # A ground truth nested inside a larger one can lose every candidate anchor to it. Give
+    # such a ground truth back its best candidate; smaller boxes are handled last and win.
+    owned = torch.bincount(gt_index[positive], minlength=gt_boxes.shape[0])
+    starved = (candidate.any(dim=1) & (owned == 0)).nonzero().flatten()
+    for g in starved[area[starved].argsort(descending=True)].tolist():
+        gt_index[metric[g].masked_fill(~candidate[g], -1.0).argmax()] = g
 
     # Rescale each ground truth's metric so its best anchor gets that anchor set's best IoU.
     metric = metric * candidate
@@ -68,7 +80,11 @@ def task_aligned_assign(
 
 
 class DetectionLoss(nn.Module):
-    """total = box_weight * CIoU + cls_weight * BCE, both normalized by the target score sum."""
+    """total = box_weight * CIoU + cls_weight * BCE, both normalized by the target score sum.
+
+    The returned ``box_loss`` and ``cls_loss`` parts are the raw, unweighted terms, so logs
+    stay comparable across weight settings; ``loss`` is the weighted total.
+    """
 
     def __init__(self, num_classes: int, cfg: LossConfig | None = None) -> None:
         super().__init__()
