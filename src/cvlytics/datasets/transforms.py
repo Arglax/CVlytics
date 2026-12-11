@@ -138,6 +138,58 @@ class Compose:
         return image, boxes, classes
 
 
+def mosaic4(tiles: Sequence[Sample], size: int, rng: np.random.Generator) -> Sample:
+    """Place four samples around a random center on a ``2 * size`` square canvas.
+
+    Each tile is resized so its longer side is ``size``. Boxes are clipped to the visible
+    part of their tile. Pass the result through the usual training transforms, whose random
+    scale brings the canvas back to ``size``.
+    """
+    if len(tiles) != 4:
+        raise ValueError(f"mosaic needs 4 tiles, got {len(tiles)}")
+    canvas_size = 2 * size
+    canvas = np.full((canvas_size, canvas_size, 3), PAD_VALUE, dtype=np.uint8)
+    xc = int(rng.uniform(0.5 * size, 1.5 * size))
+    yc = int(rng.uniform(0.5 * size, 1.5 * size))
+    all_boxes, all_classes = [], []
+    for corner, (image, boxes, classes) in enumerate(tiles):
+        h, w = image.shape[:2]
+        ratio = size / max(h, w)
+        nw, nh = max(1, round(w * ratio)), max(1, round(h * ratio))
+        tile = _resize(image, nw, nh)
+        left, top = corner % 2 == 0, corner < 2  # top-left, top-right, bottom-left, bottom-right
+        x1, x2 = (max(xc - nw, 0), xc) if left else (xc, min(xc + nw, canvas_size))
+        y1, y2 = (max(yc - nh, 0), yc) if top else (yc, min(yc + nh, canvas_size))
+        sx = nw - (x2 - x1) if left else 0
+        sy = nh - (y2 - y1) if top else 0
+        canvas[y1:y2, x1:x2] = tile[sy : sy + (y2 - y1), sx : sx + (x2 - x1)]
+
+        if len(boxes):
+            shifted = boxes * ratio + np.array([x1 - sx, y1 - sy] * 2, dtype=np.float32)
+            area_before = (shifted[:, 2] - shifted[:, 0]) * (shifted[:, 3] - shifted[:, 1])
+            clipped = shifted.copy()
+            clipped[:, [0, 2]] = clipped[:, [0, 2]].clip(x1, x2)
+            clipped[:, [1, 3]] = clipped[:, [1, 3]].clip(y1, y2)
+            bw, bh = clipped[:, 2] - clipped[:, 0], clipped[:, 3] - clipped[:, 1]
+            keep = (bw >= 2) & (bh >= 2) & (bw * bh >= 0.2 * area_before)
+            all_boxes.append(clipped[keep])
+            all_classes.append(classes[keep])
+    boxes = np.concatenate(all_boxes) if all_boxes else np.zeros((0, 4), dtype=np.float32)
+    classes = np.concatenate(all_classes) if all_classes else np.zeros(0, dtype=np.int64)
+    return canvas, boxes.astype(np.float32), classes.astype(np.int64)
+
+
+def mixup(first: Sample, second: Sample, rng: np.random.Generator) -> Sample:
+    """Blend two same-size samples with a Beta(32, 32) ratio and keep the boxes of both."""
+    ratio = rng.beta(32.0, 32.0)
+    image = (first[0].astype(np.float32) * ratio + second[0].astype(np.float32) * (1 - ratio))
+    return (
+        image.round().astype(np.uint8),
+        np.concatenate([first[1], second[1]]).astype(np.float32),
+        np.concatenate([first[2], second[2]]).astype(np.int64),
+    )
+
+
 def build_transforms(cfg: DataConfig, augment: bool, seed: int | None = None) -> Compose:
     """Training pipeline when ``augment`` is true, otherwise a plain letterbox."""
     if not augment:

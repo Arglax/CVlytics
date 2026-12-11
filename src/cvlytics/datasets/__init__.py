@@ -27,7 +27,12 @@ def build_dataset(cfg: DataConfig, split: Split, seed: int | None = None) -> Det
     if not records:
         raise ValueError(f"no images found for split '{split}' in {cfg.root / images_subdir}")
     transform = build_transforms(cfg, augment=train and cfg.augment, seed=seed)
-    return DetectionDataset(records, transform)
+    if not (train and cfg.augment):
+        return DetectionDataset(records, transform)
+    return DetectionDataset(
+        records, transform, mosaic=cfg.mosaic, mixup=cfg.mixup, img_size=cfg.img_size,
+        seed=None if seed is None else seed + 1,
+    )
 
 
 def build_loader(cfg: DataConfig, split: Split, seed: int | None = None) -> DataLoader:

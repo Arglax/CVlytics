@@ -8,7 +8,7 @@ from typing import Any
 
 import torch
 from torch import nn
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, RandomSampler
 
 from cvlytics.config import LossConfig, PredictConfig, TrainConfig
 from cvlytics.engine.checkpoint import read_checkpoint, save_checkpoint
@@ -86,6 +86,8 @@ class Trainer:
         self.amp = cfg.amp and self.device.type == "cuda"
 
         self.model = model.to(self.device)
+        if loss_cfg is None:
+            loss_cfg = LossConfig(box_weight=cfg.box_loss_weight, cls_weight=cfg.cls_loss_weight)
         self.criterion = DetectionLoss(model.cfg.num_classes, loss_cfg)
         self.optimizer = build_optimizer(self.model, cfg)
         self.total_steps = cfg.epochs * len(train_loader)
@@ -95,7 +97,7 @@ class Trainer:
             lambda step: lr_factor(step, self.total_steps, warmup, cfg.final_lr_ratio),
         )
         self.scaler = torch.amp.GradScaler(self.device.type, enabled=self.amp)
-        self.ema = ModelEMA(self.model, cfg.ema_decay) if cfg.ema else None
+        self.ema = ModelEMA(self.model, cfg.ema_decay) if cfg.use_ema else None
 
         self.logger = get_logger()
         self.csv = CSVLogger(
@@ -193,6 +195,37 @@ class Trainer:
             self.predict_cfg, self.criterion, self.amp,
         )
 
+    def close_mosaic(self, epoch: int) -> bool:
+        """Switch off Mosaic/MixUp for the last ``close_mosaic_epochs`` epochs.
+
+        Returns True when this call switched them off. Persistent workers hold their own copy
+        of the dataset, so the loader is rebuilt to pick up the change.
+        """
+        dataset = self.train_loader.dataset
+        closing = self.cfg.close_mosaic_epochs > 0 and (
+            epoch >= self.cfg.epochs - self.cfg.close_mosaic_epochs
+        )
+        active = getattr(dataset, "mosaic", 0.0) > 0 or getattr(dataset, "mixup", 0.0) > 0
+        if not (closing and active and hasattr(dataset, "set_mosaic")):
+            return False
+        dataset.set_mosaic(False)
+        loader = self.train_loader
+        if loader.num_workers > 0:
+            self.train_loader = DataLoader(
+                dataset,
+                batch_size=loader.batch_size,
+                shuffle=isinstance(loader.sampler, RandomSampler),
+                num_workers=loader.num_workers,
+                collate_fn=loader.collate_fn,
+                pin_memory=loader.pin_memory,
+                drop_last=loader.drop_last,
+                persistent_workers=loader.persistent_workers,
+                multiprocessing_context=loader.multiprocessing_context,
+            )
+            del loader
+        self.logger.info(f"epoch {epoch + 1}: mosaic and mixup closed for the final epochs")
+        return True
+
     def fit(self) -> list[dict[str, float]]:
         """Train up to ``cfg.epochs`` epochs. Writes results.csv, last.pt and best.pt."""
         self.logger.info(
@@ -200,6 +233,7 @@ class Trainer:
             f"{self.model.num_parameters() / 1e6:.2f}M parameters, {self.total_steps} steps"
         )
         for epoch in range(self.start_epoch, self.cfg.epochs):
+            self.close_mosaic(epoch)
             started = time.perf_counter()
             row: dict[str, float] = {"epoch": epoch + 1}
             row.update(self.train_one_epoch(epoch))
