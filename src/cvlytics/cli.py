@@ -41,6 +41,8 @@ def _cmd_train(args: argparse.Namespace) -> int:
         resume=args.resume,
         epochs=args.epochs, device=args.device, lr=args.lr, optimizer=args.optimizer,
         amp=not args.no_amp, seed=args.seed, out_dir=args.out,
+        use_ema=not args.no_ema, close_mosaic_epochs=args.close_mosaic,
+        box_loss_weight=args.box_weight, cls_loss_weight=args.cls_weight,
     )
     model.train(data, cfg)
     print(f"weights saved to {Path(args.out) / 'best.pt'}")
@@ -50,9 +52,43 @@ def _cmd_train(args: argparse.Namespace) -> int:
 def _cmd_val(args: argparse.Namespace) -> int:
     from cvlytics.api import Model
 
-    metrics = Model.load(args.weights).val(_data_config(args), device=args.device)
+    model = Model.load(args.weights)
+    data = _data_config(args)
+    metrics = model.val(data, device=args.device, per_class=args.per_class)
+    if args.per_class:
+        from cvlytics.engine import per_class_table
+
+        print(per_class_table(metrics, model.names))
     print(f"mAP50-95 {metrics['map50_95']:.4f}  mAP50 {metrics['map50']:.4f}")
     return 0
+
+
+def _cmd_benchmark(args: argparse.Namespace) -> int:
+    from cvlytics.api import Model
+    from cvlytics.datasets.yolo import IMAGE_EXTENSIONS
+    from cvlytics.export.parity import (
+        load_batch,
+        parity_table,
+        random_batch,
+        verify_export_parity,
+    )
+
+    images = random_batch(args.num_images, args.img_size)
+    if args.source:
+        source = Path(args.source)
+        paths = (
+            sorted(p for p in source.iterdir() if p.suffix.lower() in IMAGE_EXTENSIONS)
+            if source.is_dir()
+            else [source]
+        )[: args.num_images]
+        images = load_batch(paths, args.img_size)
+    results = verify_export_parity(
+        Model.load(args.weights).detector, images, onnx_path=args.onnx,
+        openvino_path=args.openvino, runtimes=args.runtimes, runs=args.runs,
+    )
+    print(parity_table(results))
+    worst = max(row["max_score_delta"] for row in results.values())
+    return 0 if worst <= args.score_tol else 1
 
 
 def _cmd_predict(args: argparse.Namespace) -> int:
@@ -114,6 +150,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--device", default="auto")
     p.add_argument("--no-amp", action="store_true")
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--no-ema", action="store_true", help="validate and save the raw weights")
+    p.add_argument("--close-mosaic", type=int, default=10,
+                   help="final epochs trained without mosaic and mixup")
+    p.add_argument("--box-weight", type=float, default=7.5)
+    p.add_argument("--cls-weight", type=float, default=0.5)
     p.add_argument("--out", default="runs/train")
     p.set_defaults(func=_cmd_train)
 
@@ -121,7 +162,24 @@ def build_parser() -> argparse.ArgumentParser:
     add_data(p)
     p.add_argument("--weights", required=True)
     p.add_argument("--device", default="auto")
+    p.add_argument("--per-class", action="store_true", help="print AP50 and AP50-95 per class")
     p.set_defaults(func=_cmd_val)
+
+    p = commands.add_parser(
+        "benchmark", help="compare PyTorch, ONNX Runtime and OpenVINO outputs and CPU latency"
+    )
+    p.add_argument("--weights", required=True)
+    p.add_argument("--source", default=None, help="image or folder; random input if omitted")
+    p.add_argument("--num-images", type=int, default=8)
+    p.add_argument("--img-size", type=int, default=640)
+    p.add_argument("--runtimes", nargs="+", default=["onnx", "openvino"],
+                   choices=["onnx", "openvino"])
+    p.add_argument("--onnx", default=None, help="existing .onnx file (exported if omitted)")
+    p.add_argument("--openvino", default=None, help="existing .xml file (exported if omitted)")
+    p.add_argument("--runs", type=int, default=50, help="timed single-image runs per runtime")
+    p.add_argument("--score-tol", type=float, default=1e-2,
+                   help="exit with status 1 if any score differs by more than this")
+    p.set_defaults(func=_cmd_benchmark)
 
     p = commands.add_parser("predict", help="run detection on an image or a folder")
     p.add_argument("--weights", required=True)

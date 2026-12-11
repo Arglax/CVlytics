@@ -24,9 +24,11 @@ def validate(
     predict_cfg: PredictConfig | None = None,
     criterion: DetectionLoss | None = None,
     amp: bool = False,
+    per_class: bool = False,
 ) -> dict[str, float]:
     """Run one pass over ``loader`` and return COCO mAP plus mean losses if a criterion is given.
 
+    ``per_class`` adds ``ap50/<k>`` and ``ap50_95/<k>`` entries; training leaves it off.
     Boxes are evaluated in letterboxed input coordinates, where ground truth already lives.
     """
     predict_cfg = (predict_cfg or PredictConfig()).model_copy(
@@ -63,5 +65,5 @@ def validate(
 
     model.train(was_training)
     metrics = {key: value / max(1, num_batches) for key, value in loss_sums.items()}
-    metrics.update(evaluator.compute())
+    metrics.update(evaluator.compute(per_class=per_class))
     return metrics

@@ -40,6 +40,14 @@ def test_cli_check_train_val_predict_export(data_cfg, tmp_path, capsys):
     assert main(["val", *common, "--weights", weights, "--device", "cpu"]) == 0
     assert "mAP50-95" in capsys.readouterr().out
 
+    assert main(["val", *common, "--weights", weights, "--device", "cpu", "--per-class"]) == 0
+    printed = capsys.readouterr().out
+    assert "AP50-95" in printed and data_cfg.names[0] in printed
+
+    assert main(["benchmark", "--weights", weights, "--img-size", "64", "--num-images", "1",
+                 "--runtimes", "onnx", "--runs", "1"]) == 0
+    assert "ms/img" in capsys.readouterr().out
+
     source = str(data_cfg.root / "images" / "val")
     assert main(["predict", "--weights", weights, "--source", source, "--img-size", "128",
                  "--conf", "0.01", "--device", "cpu"]) == 0

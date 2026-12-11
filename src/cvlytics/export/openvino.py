@@ -22,7 +22,12 @@ def _import_openvino():
 
 
 def export_openvino(model: Detector, path: str | Path, cfg: ExportConfig | None = None) -> Path:
-    """Export to ONNX, then convert to OpenVINO IR. Returns the path of the ``.xml`` file."""
+    """Export to ONNX, then convert to OpenVINO IR. Returns the path of the ``.xml`` file.
+
+    Pass the IR path you want, e.g. ``out_dir / "model.xml"``. Only the stem matters: the
+    intermediate ``model.onnx`` and the ``model.xml`` / ``model.bin`` pair share it, so a
+    ``.onnx`` path also works and yields the ``.xml`` next to it.
+    """
     ov = _import_openvino()
     cfg = cfg or ExportConfig(format="openvino")
     onnx_path = export_onnx(model, path, cfg)

@@ -61,7 +61,9 @@ class CocoEvaluator:
                 }
             )
 
-    def compute(self) -> dict[str, float]:
+    def compute(self, per_class: bool = False) -> dict[str, float]:
+        """COCO mAP. With ``per_class``, also ``ap50/<k>`` and ``ap50_95/<k>`` for each class
+        index ``k`` that has ground truth (classes without ground truth are left out)."""
         if not self.ground_truths or not self.detections:
             return dict(EMPTY_METRICS)
         with contextlib.redirect_stdout(io.StringIO()):
@@ -78,7 +80,34 @@ class CocoEvaluator:
             evaluation.evaluate()
             evaluation.accumulate()
             evaluation.summarize()
-        return {
+        metrics = {
             "map50_95": max(0.0, float(evaluation.stats[0])),
             "map50": max(0.0, float(evaluation.stats[1])),
         }
+        if per_class:
+            # precision: (iou thresholds, recall points, classes, area ranges, max dets)
+            precision = evaluation.eval["precision"][:, :, :, 0, -1]
+            for k in range(self.num_classes):
+                values = precision[:, :, k]
+                if (values > -1).any():
+                    metrics[f"ap50_95/{k}"] = float(values[values > -1].mean())
+                    at50 = values[0][values[0] > -1]
+                    metrics[f"ap50/{k}"] = float(at50.mean()) if at50.size else 0.0
+        return metrics
+
+
+def per_class_table(metrics: dict[str, float], names: list[str]) -> str:
+    """Format the ``ap50/<k>`` and ``ap50_95/<k>`` entries of ``metrics`` as a text table."""
+    width = max([len("class"), *(len(n) for n in names)])
+    lines = [f"{'class':<{width}}  {'AP50':>6}  {'AP50-95':>7}"]
+    for k, name in enumerate(names):
+        if f"ap50/{k}" in metrics:
+            lines.append(
+                f"{name:<{width}}  {metrics[f'ap50/{k}']:6.4f}  {metrics[f'ap50_95/{k}']:7.4f}"
+            )
+        else:
+            lines.append(f"{name:<{width}}  {'-':>6}  {'-':>7}")
+    lines.append(
+        f"{'all':<{width}}  {metrics.get('map50', 0.0):6.4f}  {metrics.get('map50_95', 0.0):7.4f}"
+    )
+    return "\n".join(lines)

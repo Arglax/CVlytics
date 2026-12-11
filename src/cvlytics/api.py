@@ -112,14 +112,22 @@ class Model:
         return history
 
     def val(
-        self, data: DataConfig, predict_cfg: PredictConfig | None = None, device: str = "auto"
+        self,
+        data: DataConfig,
+        predict_cfg: PredictConfig | None = None,
+        device: str = "auto",
+        per_class: bool = False,
     ) -> dict[str, float]:
-        """COCO mAP on the validation split: ``{"map50_95": ..., "map50": ...}``."""
+        """COCO mAP on the validation split: ``{"map50_95": ..., "map50": ...}``.
+
+        With ``per_class``, also ``ap50/<k>`` and ``ap50_95/<k>`` per class index; print them
+        with ``cvlytics.engine.per_class_table(metrics, model.names)``.
+        """
         self._check_data(data)
         target = resolve_device(device)
         return validate(
             self.detector.to(target), build_loader(data, "val"), target, self.cfg.num_classes,
-            predict_cfg,
+            predict_cfg, per_class=per_class,
         )
 
     @torch.no_grad()
