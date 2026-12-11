@@ -131,8 +131,19 @@ Trained from scratch on Pascal VOC 2007+2012 `trainval` (16,551 images, 20 class
 | Version | Preset | Params | Input | Epochs | Hardware | mAP50 | mAP50-95 | Export |
 |:---|:---|---:|---:|---:|:---|---:|---:|:---|
 | v0.1.0 | `small` | 9.88M | 640px | 80 (from scratch) | Tesla T4 (FP16 AMP, batch 32) | 73.25% | 45.56% | ONNX & OpenVINO verified |
+| v0.2.0 | `small` | 9.88M | 640px | 80 (from scratch) | A100 80GB (FP16 AMP, batch 96) | 70.89% | 45.62% | ONNX & OpenVINO verified |
 
-Reproduce or run the v0.2.0 training recipe (rebalanced box/cls loss weights, Mosaic with `close_mosaic_epochs=10`, Model EMA, and nested-box assigner fixes) with [`notebooks/train_voc.ipynb`](notebooks/train_voc.ipynb).
+CPU inference parity and single-image latency for `small` (640px, 16 VOC test images, 50 timed runs on Colab CPU):
+
+| Runtime | ms/img | FPS | Max box delta | Max score delta |
+|:---|---:|---:|---:|---:|
+| PyTorch | 73.09 | 13.7 | 0 | 0 |
+| ONNX Runtime | 51.66 | 19.4 | 4.88e-4 | 5.75e-6 |
+| OpenVINO | 57.27 | 17.5 | 7.32e-4 | 3.25e-6 |
+
+Note on v0.2.0: Mosaic (`1.0`) + `close_mosaic_epochs=10` lifted `mAP50-95` by +0.1046 in the final 10 epochs and cut the train/val loss gap from +0.724 to +0.234; because batch 96 has 3x fewer optimizer steps per epoch than batch 32, longer schedules (e.g. 150 epochs) give Mosaic time to fully converge.
+
+Reproduce or run the v0.2.0 training recipe with [`notebooks/train_voc.ipynb`](notebooks/train_voc.ipynb).
 
 ## Dataset format
 
