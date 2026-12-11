@@ -29,6 +29,7 @@
   <a href="#installation">Installation</a> &nbsp;|&nbsp;
   <a href="#python-api">Python API</a> &nbsp;|&nbsp;
   <a href="#cli">CLI</a> &nbsp;|&nbsp;
+  <a href="#benchmarks-pascal-voc-20072012">Benchmarks</a> &nbsp;|&nbsp;
   <a href="#training-on-google-colab">Colab</a> &nbsp;|&nbsp;
   <a href="#dataset-format">Dataset format</a> &nbsp;|&nbsp;
   <a href="#exported-models">Export</a> &nbsp;|&nbsp;
@@ -40,7 +41,7 @@
 ---
 
 > [!NOTE]
-> **Under development.** The API may change between versions, and no pretrained weights or benchmark results are published yet.
+> **Under development.** The API may change between versions, and no pretrained weights are published yet.
 
 CVlytics has no AGPL dependencies (everything it installs is MIT, BSD or Apache-2.0) and collects no telemetry. Configuration is passed as typed objects, so there is no global state and no implicit YAML merging. The `datasets`, `models`, `engine` and `export` packages do not depend on the top-level API and can be used separately.
 
@@ -82,12 +83,19 @@ for det in model.predict("image.jpg"):
     print(det.boxes, det.scores, det.class_names())  # xyxy, original image pixels
 
 model.export(ExportConfig(format="onnx"), "runs/exp1/model.onnx")
-model.export(ExportConfig(format="openvino"), "runs/exp1/model.onnx")
+model.export(ExportConfig(format="openvino"), "runs/exp1/model.xml")
 
 model = Model.load("runs/exp1/best.pt")
 ```
 
 `Model.train` writes `last.pt`, `best.pt` and `results.csv` to `TrainConfig.out_dir`. Mixed precision is used on CUDA and disabled on CPU.
+
+Key `TrainConfig` and `DataConfig` knobs:
+
+- `use_ema` (default `True`, alias `ema`) and `ema_decay` (default `0.9999`): maintain an exponential moving average of model weights with decay warmup; used for validation, `best.pt`, and `last.pt`.
+- `box_loss_weight` (default `7.5`) and `cls_loss_weight` (default `0.5`): balance CIoU box regression against BCE classification loss.
+- `close_mosaic_epochs` (default `10`): disables `DataConfig.mosaic` (default `1.0`) and `DataConfig.mixup` (default `0.0`) during the final epochs so box geometry sharpens on clean images.
+- `model.val(data, per_class=True)` returns `ap50/<k>` and `ap50_95/<k>` per class (format with `cvlytics.engine.per_class_table(metrics, model.names)`).
 
 An interrupted run continues from its `last.pt`, which stores the optimizer, scheduler and EMA state:
 
@@ -108,12 +116,23 @@ model.train(data, TrainConfig(epochs=50, out_dir="runs/exp1", resume="runs/exp1/
 cvlytics check   --data data.yaml
 cvlytics train   --data data.yaml --model nano --epochs 50 --out runs/exp1
 cvlytics train   --data data.yaml --epochs 50 --out runs/exp1 --resume runs/exp1/last.pt
-cvlytics val     --data data.yaml --weights runs/exp1/best.pt
-cvlytics predict --weights runs/exp1/best.pt --source image.jpg
-cvlytics export  --weights runs/exp1/best.pt --format openvino --img-size 640
+cvlytics val       --data data.yaml --weights runs/exp1/best.pt --per-class
+cvlytics predict   --weights runs/exp1/best.pt --source image.jpg
+cvlytics export    --weights runs/exp1/best.pt --format openvino --img-size 640
+cvlytics benchmark --weights runs/exp1/best.pt --source dataset/images/val --img-size 640
 ```
 
 `cvlytics <command> --help` lists the options of each command.
+
+## Benchmarks (Pascal VOC 2007+2012)
+
+Trained from scratch on Pascal VOC 2007+2012 `trainval` (16,551 images, 20 classes) and evaluated on VOC 2007 `test` (4,952 images, non-difficult objects) using the COCO-style evaluator (`pycocotools`).
+
+| Version | Preset | Params | Input | Epochs | Hardware | mAP50 | mAP50-95 | Export |
+|:---|:---|---:|---:|---:|:---|---:|---:|:---|
+| v0.1.0 | `small` | 9.88M | 640px | 80 (from scratch) | Tesla T4 (FP16 AMP, batch 32) | 73.25% | 45.56% | ONNX & OpenVINO verified |
+
+Reproduce or run the v0.2.0 training recipe (rebalanced box/cls loss weights, Mosaic with `close_mosaic_epochs=10`, Model EMA, and nested-box assigner fixes) with [`notebooks/train_voc.ipynb`](notebooks/train_voc.ipynb).
 
 ## Dataset format
 
@@ -166,12 +185,28 @@ detections = postprocess(torch.from_numpy(runner(batch)))
 
 `OnnxRunner` has the same interface.
 
+To verify numerical parity and measure CPU latency across PyTorch, ONNX Runtime and OpenVINO:
+
+```python
+from cvlytics import Model
+from cvlytics.export import parity_table, verify_export_parity
+
+model = Model.load("runs/exp1/best.pt")
+results = verify_export_parity(
+    model.detector,
+    onnx_path="runs/exp1/model.onnx",
+    openvino_path="runs/exp1/model.xml",
+    runs=50,
+)
+print(parity_table(results))
+```
+
 ## Package layout
 
 | Package | Contents |
 |:---|:---|
 | `cvlytics.config` | `DataConfig`, `ModelConfig`, `TrainConfig`, `LossConfig`, `PredictConfig`, `ExportConfig` |
-| `cvlytics.datasets` | YOLO and COCO loaders, augmentations (scale, translate, flip, HSV), dataset check |
+| `cvlytics.datasets` | YOLO and COCO loaders, augmentations (mosaic, mixup, scale, translate, flip, HSV), dataset check |
 | `cvlytics.models` | Backbone, neck, head, loss, NMS |
 | `cvlytics.engine` | Trainer, validator, COCO mAP evaluator, checkpoints |
 | `cvlytics.export` | ONNX and OpenVINO export, runtime runners |
@@ -212,7 +247,6 @@ The slow test trains `nano` on the synthetic dataset for 40 epochs and requires 
 - Pretrained weights
 - RT-DETR style detector behind the same `Model` API
 - INT8 post-training quantization for OpenVINO
-- Mosaic and mixup augmentation
 - Multi-GPU training
 
 ## License

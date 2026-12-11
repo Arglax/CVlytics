@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "cvlytics"
-version = "0.1.0"
+version = "0.2.0"
 description = "MIT-licensed, zero-telemetry PyTorch object detection framework with ONNX and OpenVINO export."
 readme = "README.md"
 license = { text = "MIT" }
