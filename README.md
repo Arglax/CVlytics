@@ -110,6 +110,8 @@ model.train(data, TrainConfig(epochs=50, out_dir="runs/exp1", resume="runs/exp1/
 
 [`notebooks/train_voc.ipynb`](notebooks/train_voc.ipynb) trains on Pascal VOC 2007+2012 trainval and evaluates on the VOC 2007 test set. [Open it in Colab](https://colab.research.google.com/github/Arglax/CVlytics/blob/main/notebooks/train_voc.ipynb).
 
+[`notebooks/train_coco.ipynb`](notebooks/train_coco.ipynb) pretrains on full COCO 2017 (118k train / 5k val, 80 classes) with Google Drive checkpointing and resume support. [Open it in Colab](https://colab.research.google.com/github/Arglax/CVlytics/blob/main/notebooks/train_coco.ipynb).
+
 ## CLI
 
 ```bash

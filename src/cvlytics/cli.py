@@ -35,8 +35,12 @@ def _cmd_train(args: argparse.Namespace) -> int:
     from cvlytics.api import Model
 
     data = _data_config(args)
-    weights = args.resume or args.weights
-    model = Model.load(weights) if weights else Model.from_preset(args.model, data.names)
+    if args.resume:
+        model = Model.load(args.resume)
+    elif args.weights:
+        model = Model.from_pretrained(args.weights, data.names)
+    else:
+        model = Model.from_preset(args.model, data.names)
     cfg = TrainConfig(
         resume=args.resume,
         epochs=args.epochs, device=args.device, lr=args.lr, optimizer=args.optimizer,

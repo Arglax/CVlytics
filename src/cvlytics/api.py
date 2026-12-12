@@ -19,7 +19,7 @@ from cvlytics.config import (
     TrainConfig,
 )
 from cvlytics.datasets import build_loader, letterbox
-from cvlytics.engine.checkpoint import load_checkpoint, save_checkpoint
+from cvlytics.engine.checkpoint import load_checkpoint, read_checkpoint, save_checkpoint
 from cvlytics.engine.trainer import Trainer
 from cvlytics.engine.validator import validate
 from cvlytics.models.detector import Detector
@@ -76,6 +76,25 @@ class Model:
         detector, names, _ = load_checkpoint(path)
         model = cls.__new__(cls)
         model.cfg, model.names, model.detector = detector.cfg, names, detector
+        return model
+
+    @classmethod
+    def from_pretrained(cls, path: str | Path, names: Sequence[str]) -> Model:
+        """Load weights from a checkpoint into a model with new class ``names``.
+
+        Every layer whose shape matches (backbone, neck, box head, and cls head stems) is
+        transferred; layers whose shape differs (the final class projection when the class
+        count changes) keep their prior initialization for fine-tuning.
+        """
+        checkpoint = read_checkpoint(path)
+        base_cfg = ModelConfig.model_validate(checkpoint["model_cfg"])
+        model = cls(base_cfg.model_copy(update={"num_classes": len(names)}), names)
+        target = model.detector.state_dict()
+        matched = {
+            k: v for k, v in checkpoint["state_dict"].items()
+            if k in target and v.shape == target[k].shape
+        }
+        model.detector.load_state_dict(matched, strict=False)
         return model
 
     def save(self, path: str | Path) -> Path:

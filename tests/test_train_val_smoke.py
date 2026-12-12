@@ -74,6 +74,19 @@ def test_model_rejects_mismatched_dataset(data_cfg):
         Model.from_preset("nano", ["only_one"]).val(data_cfg, device="cpu")
 
 
+def test_from_pretrained_transfers_matching_weights_to_new_class_count(tmp_path):
+    source = Model.from_preset("nano", ["a", "b", "c", "d", "e"])
+    ckpt = source.save(tmp_path / "coco.pt")
+    ft = Model.from_pretrained(ckpt, ["person", "dog"])
+    assert ft.cfg.num_classes == 2 and ft.names == ["person", "dog"]
+    src_state, dst_state = source.detector.state_dict(), ft.detector.state_dict()
+    for key, tensor in dst_state.items():
+        if key in src_state and src_state[key].shape == tensor.shape:
+            assert torch.equal(tensor, src_state[key])
+        else:
+            assert "cls_branches" in key
+
+
 def test_evaluator_scores_perfect_predictions():
     evaluator = CocoEvaluator(NUM_CLASSES)
     boxes = np.array([[10, 10, 60, 60], [70, 20, 120, 90]], dtype=np.float32)
